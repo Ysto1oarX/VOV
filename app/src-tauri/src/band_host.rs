@@ -201,7 +201,6 @@ struct BandState {
     hwnd: isize,
     scale: f64,
     width_dip: f64,
-    height_dip: f64,
     /// Client rectangles in DIPs, from the frame that is actually on screen.
     hits: Vec<BandHit>,
     /// id -> (tip, state) for the chips in hits, from the same model.
@@ -587,6 +586,9 @@ fn band_box(index: i32, side: &str, scale: f64, height_px: i32) -> Placement {
         // The Windows bar is there and simply full. Do not fall through to a
         // dock: the bar the owner is looking at is this one.
         ShellBar::NoFreeStrip => return Placement::NoFreeStrip,
+        // Auto-hide is the Windows taskbar being out of the way, not the
+        // Windows taskbar being replaced. Hide the band, do not search for a dock.
+        ShellBar::AutoHidden => return Placement::NoTaskbar,
         ShellBar::Settling => return Placement::Settling,
         ShellBar::Covered => return Placement::Fullscreen,
         ShellBar::Missing => {}
@@ -630,10 +632,35 @@ fn height_dip(height_px: i32, scale: f64) -> f64 {
     f64::from(height_px.max(1)) / scale
 }
 
+/// Is the Windows taskbar currently out of the way (auto-hidden or still sliding)?
+///
+/// Pure: taskbar rect and monitor bounds in physical pixels, taskbar client height.
+/// A hidden taskbar sits just past the bottom edge (2 px are still reported on
+/// current Windows 11); during the slide its bottom is past the monitor too. In
+/// both cases the band must wait/hide, not shrink or fall through to a dock.
+fn taskbar_box_is_hidden(
+    top: i32,
+    bottom: i32,
+    monitor_top: i32,
+    monitor_bottom: i32,
+    taskbar_h: i32,
+) -> bool {
+    taskbar_h < 16
+        || top >= monitor_bottom - 2
+        || bottom <= monitor_top
+        || bottom > monitor_bottom + 2
+        || top < monitor_top - 2
+}
+
 /// What the Windows taskbar itself can offer this round.
 enum ShellBar {
     Place(BandBox),
     NoFreeStrip,
+    /// The Windows taskbar exists but is auto-hidden (or still sliding off/on).
+    /// This is deliberately not `Missing`: a hidden taskbar must not make the
+    /// band fall through to the third-party-dock heuristic and chase whatever
+    /// transient wide window happens to sit near the bottom of the desktop.
+    AutoHidden,
     /// The bar is there and has room, but it is still animating.
     Settling,
     /// Something else is on top of the bar (a fullscreen game or video).
@@ -654,6 +681,11 @@ fn shell_box(index: i32, side: &str, scale: f64, height_px: i32) -> ShellBar {
     if taskbar.is_null() {
         return ShellBar::Missing;
     }
+    // A really hidden Shell_TrayWnd (ShowWindow/third-party replacement) is
+    // absent; only that case may look for another bar to dock into.
+    if unsafe { IsWindowVisible(taskbar) } == 0 {
+        return ShellBar::Missing;
+    }
     let mut tb = RECT {
         left: 0,
         top: 0,
@@ -669,23 +701,24 @@ fn shell_box(index: i32, side: &str, scale: f64, height_px: i32) -> ShellBar {
     if unsafe { GetWindowRect(taskbar, &mut tb) } == 0
         || unsafe { GetClientRect(taskbar, &mut client) } == 0
     {
-        return ShellBar::Missing;
+        return ShellBar::AutoHidden;
     }
     let taskbar_h = client.bottom - client.top;
     // An auto-hidden taskbar slides below the screen; the overlay must go with
     // it instead of floating over the desktop - and that is exactly the moment
-    // a dock may take the strip's place (see dock.rs).
+    // the taskbar is still present, so it must not be mistaken for a missing
+    // taskbar and handed to the third-party dock fallback below.
     let mut monitor_info: MONITORINFO = unsafe { std::mem::zeroed() };
     monitor_info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
     let monitor = unsafe { MonitorFromWindow(taskbar, MONITOR_DEFAULTTONEAREST) };
     let _ = unsafe { GetMonitorInfoW(monitor, &mut monitor_info) };
-    let screen_h = if monitor_info.rcMonitor.bottom > monitor_info.rcMonitor.top {
-        monitor_info.rcMonitor.bottom
+    let (monitor_top, monitor_bottom) = if monitor_info.rcMonitor.bottom > monitor_info.rcMonitor.top {
+        (monitor_info.rcMonitor.top, monitor_info.rcMonitor.bottom)
     } else {
-        unsafe { GetSystemMetrics(SM_CYSCREEN) }
+        (0, unsafe { GetSystemMetrics(SM_CYSCREEN) })
     };
-    if taskbar_h < 8 || tb.top >= screen_h - 2 || tb.bottom <= 0 || unsafe { IsWindowVisible(taskbar) } == 0 {
-        return ShellBar::Missing;
+    if taskbar_box_is_hidden(tb.top, tb.bottom, monitor_top, monitor_bottom, taskbar_h) {
+        return ShellBar::AutoHidden;
     }
     note_bar_rect(&tb);
     let scale = if scale.is_finite() && scale > 0.0 {
@@ -693,7 +726,12 @@ fn shell_box(index: i32, side: &str, scale: f64, height_px: i32) -> ShellBar {
     } else {
         1.0
     };
-    let h = height_px.max(1).min(taskbar_h);
+    let h = height_px.max(1);
+    // Never ask for a shorter than normal band: a clipped/transitional bar is
+    // a reason to wait, not a new geometry contract.
+    if taskbar_h < h {
+        return ShellBar::AutoHidden;
+    }
 
     let start = child_class_rect(taskbar, "Start");
     let rebar = child_class_rect(taskbar, "ReBarWindow32");
@@ -810,7 +848,7 @@ fn place_band(index: i32, generation: u64) -> bool {
         index,
         &record.side,
         scale,
-        (record.height_dip * scale).round() as i32,
+        (HEIGHT_DIP * scale).round() as i32,
     ) {
         Placement::Place(target) => target,
         // Explorer is rebuilding the bar, the taskbar is auto-hidden, the
@@ -830,7 +868,7 @@ fn place_band(index: i32, generation: u64) -> bool {
                 && own.right > own.left
                 && band_rect_is_covered(&own)
             {
-                hide_band(index, generation, &record, Placement::Fullscreen);
+                hide_band(index, generation, &record, reason);
                 return false;
             }
             let now = crate::taskbar::now_ms();
@@ -924,7 +962,6 @@ fn place_band(index: i32, generation: u64) -> bool {
     update_state(generation, |record| {
         record.scale = scale;
         record.width_dip = f64::from(target.w) / record.scale;
-        record.height_dip = f64::from(target.h) / record.scale;
     });
     if debug_on() {
         trace(&format!(
@@ -1966,7 +2003,6 @@ pub(crate) fn create_locked(app: &AppHandle, index: i32) -> Result<(), String> {
         hwnd: hwnd as isize,
         scale,
         width_dip,
-        height_dip,
         side: side.clone(),
         hits: Vec::new(),
         meta: Vec::new(),
@@ -2141,11 +2177,10 @@ fn paint_record(snapshot: &Snapshot, record: &BandState, force: bool) {
     } else {
         desired_width_dip(&side())
     };
-    let height_dip = if record.height_dip.is_finite() && record.height_dip > 0.0 {
-        record.height_dip
-    } else {
-        HEIGHT_DIP
-    };
+    // Height is a build constant, never a value fed back from the last box.
+    // Letting a transient thin dock shrink it used to leave every later
+    // placement 11 px high until the process restarted.
+    let height_dip = HEIGHT_DIP;
     let model = build_model(snapshot, width_dip, height_dip, record.scale);
     let sig = signature(&model);
     let width = (model.width_dip * model.scale).round().max(1.0) as u32;
@@ -2311,7 +2346,7 @@ fn first_frame(record: &BandState, from_cache: bool, render_ms: u128, upload_ms:
 }
 #[cfg(test)]
 mod tests {
-    use super::{contract_edges, RIGHT_GAP_PX};
+    use super::{contract_edges, taskbar_box_is_hidden, RIGHT_GAP_PX};
     use crate::apps_edge::AppsSpan;
 
     // The real picture at 150% (measured on the owner's machine): Start
@@ -2382,5 +2417,16 @@ mod tests {
     fn a_100_percent_left_strip_keeps_only_the_outer_inset() {
         let edges = contract_edges("left", 1.0, 0, &span(700, 820, None), 1700, RIGHT_GAP_PX);
         assert_eq!(edges, Some((8, 700)));
+    }
+
+    #[test]
+    fn auto_hidden_or_sliding_taskbar_is_not_a_missing_taskbar() {
+        // 150 %: fully shown 1528..1600, at rest auto-hidden 1598..1670, and
+        // mid-slide has its bottom below the 1600 px monitor.
+        assert!(!taskbar_box_is_hidden(1528, 1600, 0, 1600, 72));
+        assert!(taskbar_box_is_hidden(1598, 1670, 0, 1600, 72));
+        assert!(taskbar_box_is_hidden(1570, 1642, 0, 1600, 72));
+        // A transient short box must never be treated as a drawable strip.
+        assert!(taskbar_box_is_hidden(1560, 1600, 0, 1600, 11));
     }
 }

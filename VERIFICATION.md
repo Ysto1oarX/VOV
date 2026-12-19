@@ -142,3 +142,13 @@
 - `cargo build --release` 成功（3m31s）；`dist/VOV-0.12.6-win64/` 9 文件扁平包（含 SHA256SUMS.txt，CRLF），zip 6,312,993 B；`tools/build-installer.ps1` 生成 `dist/VOV0.12.6.exe` 4,818,874 B（FileVersion/ProductVersion 0.12.6）。
 - 安装版：`E:\Void Of Voltage\vov.exe` 替换为 0.12.6 并启动（pid 33752），状态文件正常写入；重建后的 `vov-hidprobe scan` 6 台设备、errors=[]（T7 GT 100%、飞智 BS2 Pro 94% 等）。
 - 仍未验证：本机未接入爱国者 M186 或任何 A8A4/A8A5 设备，YJX 协议仅单测级验证（真实回包样本 + 充电态样本）；M186 是否走 YJX 平台未知。
+
+## 2026-12-20 · 0.12.7 任务栏自动隐藏修复验证
+
+- 版本：`0.12.7`（Cargo.toml version + release-version、vov-core/Cargo.toml、Cargo.lock、tauri.conf.json、RUN.txt 同步）；`node tools/version-guard.mjs` 5/5。
+- 修复内容：WinEvent 跟踪 `Shell_TrayWnd` 自身位置变化；自动隐藏不再被当作缺失任务栏而落入第三方 dock 回退；电量区高度固定 32 DIP，不再从临时容器回写；dock 对放不下的薄条只能上移或跳过，不裁切高度。
+- `cargo test --workspace`：1117 passed / 0 failed（16 个 test result 全部 ok）；`node tools/linkage-check.mjs` 26/26；`cargo build --release` 成功（5m02s，E 盘曾因 debug 缓存占满失败一次，删除 `target/debug` 后重跑通过）。
+- 实机（150%，2560×1600，任务栏自动隐藏开启）：修复前显示延迟 1.76s、隐藏后悬空 1.78s、窗口 675×11；修复后显示延迟 44ms、隐藏延迟 16ms，电量区 723×48，位置 (1427,1540)–(2150,1588)，在 72px 任务栏内上下各 12px 居中，静止时 vis=0。自动隐藏状态下显示 2560×56 临时底部条 3.5s，电量区保持 723×48 且不移动、不显示。
+- 打包：`dist/VOV-0.12.7-win64/` 9 文件扁平包（含 SHA256SUMS.txt），zip 6,313,572 B，`vov.exe` SHA-256 `1e609f1c9bd0f469cc1dd1e83384c83fb1fea85ce174464d423506296589009d`；`tools/build-installer.ps1` 生成 `dist/VOV0.12.7.exe` 4,818,383 B（FileVersion/ProductVersion 0.12.7）。
+- 安装：解压 zip 的便携版先启动验证（进程响应正常，FileVersion 0.12.7；当时前台为全屏游戏，电量区按全屏规则隐藏）；随后覆盖 `E:\Void Of Voltage\vov.exe` 并启动（pid 38736，FileVersion 0.12.7），开机自启项指回安装目录。
+- 未验证：双显示器、非 150% DPI、屏幕阅读器；本轮自动隐藏计时采样来自修复后同一源码的 release 构建，版本号只改版本资源与说明，未改任务栏代码。

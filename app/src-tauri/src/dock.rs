@@ -215,7 +215,7 @@ pub(crate) fn strip_box(
     let bar_w = bar.right - bar.left;
     let bar_h = bar.bottom - bar.top;
     let w = max_w.min(bar_w - 2 * inset);
-    let h = ((height_dip * scale).round() as i32).min(bar_h - 2 * inset);
+    let h = (height_dip * scale).round() as i32;
     if w <= 0 || h < 8 {
         return None;
     }
@@ -223,7 +223,13 @@ pub(crate) fn strip_box(
     // "Spans the screen" within one plate of padding: a taskbar replacement.
     let full_width = bar.left <= inset + 8 && bar.right >= screen_w - inset - 8;
     let gap = (4.0 * scale).round() as i32;
-    let above = if full_width { None } else { Some(bar.top - gap - h) };
+    // Only a bar with the full 8 DIP breathing room may contain the strip.
+    // A thin bar (a transient window, or a very compact dock) must never clamp
+    // the band height: clamping gets written back into the live record and the
+    // strip stays clipped until restart. Sit above such a bar instead when the
+    // screen has room, otherwise skip the candidate.
+    let fits_inside = bar_h >= h + 2 * inset;
+    let above = if full_width && fits_inside { None } else { Some(bar.top - gap - h) };
     match above {
         // Floating bar with room above it: sit above the bar, aligned to the
         // same edge, so the dock's icon row is never covered.
@@ -235,15 +241,21 @@ pub(crate) fn strip_box(
             };
             Some((x, y, w, h))
         }
-        // A screen-wide bar, or a floating one glued to the top of the screen:
-        // there is no outside to sit in, so use the bar's own end padding.
+        // A screen-wide bar with room inside, or a floating one glued to the top
+        // of the screen. Never return a box that starts above the screen.
         _ => {
+            if !fits_inside && bar_h < h {
+                return None;
+            }
             let x = if side == "left" {
                 bar.left + inset
             } else {
                 bar.right - inset - w
             };
             let y = bar.top + (bar_h - h) / 2;
+            if y < 0 || y + h > _screen_h {
+                return None;
+            }
             Some((x, y, w, h))
         }
     }
@@ -351,9 +363,19 @@ mod tests {
     }
 
     #[test]
-    fn a_bar_thinner_than_the_strip_still_gets_a_box() {
-        let b = bar((0, 1560, 1200, 1590));
-        let (_x, _y, _w, h) = strip_box(&b, "right", 1.0, 32.0, SCREEN).expect("a box");
-        assert_eq!(h, 30 - 16);
+    fn a_bar_thinner_than_the_strip_never_shrinks_the_strip() {
+        // 35 px high at 150 % cannot contain the 48 px strip with 8 DIP inset.
+        // It must move above the bar with the full height, never become 11 px.
+        let b = bar((0, 1565, 2560, 1600));
+        let (x, y, w, h) = strip_box(&b, "right", 1.5, 32.0, SCREEN).expect("a box above");
+        assert_eq!(h, 48);
+        assert_eq!(y, 1565 - 6 - 48);
+        assert_eq!(x + w, 2560 - 12);
+    }
+
+    #[test]
+    fn a_bar_with_no_room_above_or_inside_is_skipped() {
+        let b = bar((0, 10, 2560, 44));
+        assert!(strip_box(&b, "right", 1.5, 32.0, SCREEN).is_none());
     }
 }

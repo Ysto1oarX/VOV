@@ -329,6 +329,42 @@ pub(crate) fn rect_moved_enough(before: [i32; 4], after: [i32; 4], min: i32) -> 
 /// records can be reduced to the few that are real scene changes.
 static SCENE_RECT: Mutex<Option<(isize, [i32; 4])>> = Mutex::new(None);
 
+/// Taskbar classes whose own rectangle encodes auto-hide state.
+fn is_taskbar_class(class: &str) -> bool {
+    matches!(class, "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
+}
+
+/// Last box seen for the taskbar itself. Kept separate from the foreground
+/// window cache so a taskbar slide and a foreground resize cannot swallow each
+/// other's change.
+static TRAY_RECT: Mutex<Option<(isize, [i32; 4])>> = Mutex::new(None);
+const TRAY_MIN_DELTA_PX: i32 = 2;
+
+fn tray_rect_changed(hwnd: HWND) -> bool {
+    let mut rect = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    if unsafe { GetWindowRect(hwnd, &mut rect) } == 0 {
+        return false;
+    }
+    let now = [rect.left, rect.top, rect.right, rect.bottom];
+    let mut last = match TRAY_RECT.lock() {
+        Ok(last) => last,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    if let Some((seen, before)) = *last {
+        // A restarted Explorer is a new taskbar even if it lands on the same box.
+        if seen == hwnd as isize && !rect_moved_enough(before, now, TRAY_MIN_DELTA_PX) {
+            return false;
+        }
+    }
+    *last = Some((hwnd as isize, now));
+    true
+}
+
 /// True when `hwnd`'s own rectangle moved enough to be a scene change.
 ///
 /// A movement below the threshold does not refresh the cache, so a slow drift
@@ -433,7 +469,24 @@ unsafe extern "system" fn on_event(
         // the window that can actually cover the screen, and it has to be the
         // one in front.
         let root = GetAncestor(hwnd, GA_ROOT);
-        if root.is_null() || root != GetForegroundWindow() || !scene_rect_changed(root) {
+        if root.is_null() {
+            return;
+        }
+        // Auto-hide is a shell window changing its own rectangle. It is never
+        // the foreground window, so the old foreground-only filter dropped
+        // every show/hide event and left the band to the 2 s watchdog: that is
+        // the roughly three seconds the owner saw before the strip appeared,
+        // and the gap where it stayed floating over the desktop after the bar
+        // had gone. Follow taskbar moves explicitly and answer on the next pass.
+        if is_taskbar_class(&class_of(root)) {
+            if !tray_rect_changed(root) {
+                return;
+            }
+            invalidate();
+            post_relayout_soon();
+            return;
+        }
+        if root != GetForegroundWindow() || !scene_rect_changed(root) {
             return;
         }
         root
@@ -949,5 +1002,15 @@ mod tests {
         assert!(rect_moved_enough(base, [92, 100, 900, 700], SCENE_MIN_DELTA_PX));
         assert!(rect_moved_enough(base, [100, 100, 900, 692], SCENE_MIN_DELTA_PX));
         assert!(rect_moved_enough(base, [0, 0, 2560, 1600], SCENE_MIN_DELTA_PX));
+    }
+
+    #[test]
+    fn taskbar_auto_hide_events_are_followed_as_band_geometry() {
+        // The taskbar moves when it auto-hides/shows and is never the foreground
+        // window. Its location events must be treated as band input, not dropped.
+        assert!(is_taskbar_class("Shell_TrayWnd"));
+        assert!(is_taskbar_class("Shell_SecondaryTrayWnd"));
+        assert!(!is_taskbar_class("Chrome_WidgetWin_1"));
+        assert!(!is_taskbar_class("Progman"));
     }
 }
