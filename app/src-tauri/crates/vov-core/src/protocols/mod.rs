@@ -37,6 +37,7 @@ pub mod eightbitdo;
 pub mod evision_kb;
 pub mod evo_keyboard;
 pub mod flydigi_v1;
+pub mod flydigi_v2;
 pub mod gamesir;
 pub mod hecate_audio;
 pub mod mchose_audio;

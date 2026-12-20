@@ -152,3 +152,12 @@
 - 打包：`dist/VOV-0.12.7-win64/` 9 文件扁平包（含 SHA256SUMS.txt），zip 6,313,572 B，`vov.exe` SHA-256 `1e609f1c9bd0f469cc1dd1e83384c83fb1fea85ce174464d423506296589009d`；`tools/build-installer.ps1` 生成 `dist/VOV0.12.7.exe` 4,818,383 B（FileVersion/ProductVersion 0.12.7）。
 - 安装：解压 zip 的便携版先启动验证（进程响应正常，FileVersion 0.12.7；当时前台为全屏游戏，电量区按全屏规则隐藏）；随后覆盖 `E:\Void Of Voltage\vov.exe` 并启动（pid 38736，FileVersion 0.12.7），开机自启项指回安装目录。
 - 未验证：双显示器、非 150% DPI、屏幕阅读器；本轮自动隐藏计时采样来自修复后同一源码的 release 构建，版本号只改版本资源与说明，未改任务栏代码。
+
+## 2026-12-20 · 0.12.8 飞智黑武士 5 Pro 电量适配验证
+
+- 版本：`0.12.8`（Cargo.toml version + release-version、vov-core/Cargo.toml、Cargo.lock、tauri.conf.json、RUN.txt 同步）；`node tools/version-guard.mjs` 5/5。
+- 改动：新增 flydigi-v2（飞智黑武士 5 Pro / Flydigi Vader 5 Pro，37D7:2401，FFA0:0001，33/33/0 无编号报告，只读 GET_INFO）；解析 status/level（0–10 档 ×10%，0 档拒收），接入全量扫描与快读，并在有 HID 行时抑制重复的 XInput 有线卡片；XInput 兜底行把 37D7 显示为飞智手柄。
+- `cargo test --workspace`：1124 passed / 0 failed（vov 151、vov-band 36、vov-core 714、验收 39、vov-hid 171、集成矩阵 3+3+7 等）；`node tools/linkage-check.mjs` 26/26；`cargo build --release -p vov` 成功（4m03s）。
+- 打包：`dist/VOV-0.12.8-win64/` 9 文件扁平包（含 CRLF `SHA256SUMS.txt`），zip 6,286,307 B，`vov.exe` SHA-256 `3b3d800eebe2f8ed19cb19caf820c930a63f82a5d6fbecb940331211b9d11f55`；`tools/build-installer.ps1` 生成 `dist/VOV0.12.8.exe` 4,822,489 B（FileVersion/ProductVersion 0.12.8，SHA-256 `2842f04ee7476e90780dd92a32f41ca2e8b111426046417fae7b97af15ebe9db`）。
+- 安装：`E:\Void Of Voltage\vov.exe` 覆盖为 0.12.8 并启动（pid 35148，文件版本 0.12.8，SHA-256 与 zip 内一致），开机自启项仍指向安装目录；旧版备份 `D:\vov-research\vov-0.12.7-pre-0128.exe`。
+- 未验证：安装前探测 `37D7:2401` 时系统未枚举到该手柄/接收器的 HID 集合（`vov-hidprobe list` 仅见 37D7:1002 且无 XInput 手柄），因此 flydigi-v2 协议只有官方口径与实测样本核对 + 合成帧单测，未取得本机真机读数；旧 4.0 系列固件的 20% 档位口径亦未实测。

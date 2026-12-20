@@ -1786,6 +1786,27 @@ pub fn probe_id(id: &str) -> Option<QuickReading> {
                     Err(_) => QuickReading { battery: None, charge: None, connected: false },
                 });
             }
+            if vov_core::protocols::flydigi_v2::is_candidate(
+                info.vid,
+                info.pid,
+                info.usage_page,
+                info.usage,
+                info.input_len,
+                info.output_len,
+                info.feature_len,
+                &info.input_report_ids,
+                &info.output_report_ids,
+                &info.product,
+            ) {
+                return Some(match crate::flydigi_v2_io::query(&info) {
+                    Ok(reading) => QuickReading {
+                        battery: Some(reading.battery as i32),
+                        charge: reading.charging,
+                        connected: true,
+                    },
+                    Err(_) => QuickReading { battery: None, charge: None, connected: false },
+                });
+            }
             if let Some(row) = vov_core::protocols::mchose_audio::ROWS.iter().find(|row| {
                 row.vid.eq_ignore_ascii_case(parts[0])
                     && row.pid.eq_ignore_ascii_case(parts[1])
@@ -2662,8 +2683,9 @@ fn xinput_candidates(pads: &[crate::xinput::Pad], existing: &[Candidate]) -> Vec
             && existing.iter().any(|device| {
                 device.kind == "gamepad"
                     && device.connected
-                    && device.battery.is_some()
                     && device.vidpid.eq_ignore_ascii_case(&vidpid)
+                    && (device.battery.is_some()
+                        || device.protocol == vov_core::protocols::flydigi_v2::ID)
             })
         {
             // A precise HID reader already covers this pad; an XInput tier must
@@ -2719,6 +2741,7 @@ fn xinput_candidates(pads: &[crate::xinput::Pad], existing: &[Candidate]) -> Vec
         let (name_zh, name_en) = match vid {
             crate::xinput::XBOX_VID => ("Xbox 无线手柄".to_string(), "Xbox Wireless Controller".to_string()),
             0x04B4 | 0x04B5 => ("飞智 手柄".to_string(), "FlyDigi Controller".to_string()),
+            0x37D7 => ("飞智 手柄".to_string(), "FlyDigi Controller".to_string()),
             0x3537 => ("盖世小鸡 手柄".to_string(), "GameSir Controller".to_string()),
             0x2DC8 => ("八位堂 手柄".to_string(), "8BitDo Controller".to_string()),
             0x20BC | 0x20DD => ("北通 手柄".to_string(), "BETOP Controller".to_string()),
@@ -4528,6 +4551,76 @@ pub fn scan() -> Scan {
         };
         if let Some(index) = devices.iter().position(|d| d.protocol == "flydigi-v1" && d.vidpid == info.vidpid()) {
             if battery.is_some() { devices[index] = candidate; }
+        } else {
+            devices.push(candidate);
+        }
+        consumed.insert(info.path.clone());
+    }
+
+    // 3.59b Flydigi V2 controllers: Vader 5 Pro / 黑武士 5 Pro (37D7:2401).
+    //       FFA0:0001, one unnumbered 32-byte report each way (Windows 33/33/0),
+    //       read-only GET_INFO only. Product string must name the Vader 5 Pro:
+    //       the 10 % level scale is only proven for this model.
+    for info in &collections {
+        if consumed.contains(&info.path)
+            || !vov_core::protocols::flydigi_v2::is_candidate(
+                info.vid,
+                info.pid,
+                info.usage_page,
+                info.usage,
+                info.input_len,
+                info.output_len,
+                info.feature_len,
+                &info.input_report_ids,
+                &info.output_report_ids,
+                &info.product,
+            )
+        {
+            continue;
+        }
+        let (battery, charge_flag, note) = match crate::flydigi_v2_io::query(info) {
+            Ok(reading) => (Some(reading.battery as i32), reading.charging, reading.note),
+            Err(error) => {
+                errors.push(format!("flydigi-v2 {}: {error}", info.label()));
+                (
+                    None,
+                    None,
+                    format!("Flydigi V2 controller recognised; battery query did not answer: {error}"),
+                )
+            }
+        };
+        let now = vov_core::rules::now_millis().max(0) as u64;
+        let candidate = Candidate {
+            id: format!(
+                "hid-{:04x}-{:04x}-{:04x}-{}",
+                info.vid, info.pid, info.usage_page, info.usage
+            ),
+            vidpid: info.vidpid(),
+            product: if info.product.is_empty() {
+                vov_core::protocols::flydigi_v2::NAME_EN.to_string()
+            } else {
+                info.product.clone()
+            },
+            name_zh: vov_core::protocols::flydigi_v2::NAME_ZH.to_string(),
+            name_en: vov_core::protocols::flydigi_v2::NAME_EN.to_string(),
+            instance: info.key.clone(),
+            protocol: vov_core::protocols::flydigi_v2::ID.to_string(),
+            kind: "gamepad".to_string(),
+            model_key: None,
+            conn: "rf".to_string(),
+            battery,
+            charge_flag,
+            trust: "estimated".to_string(),
+            connected: true,
+            sampled_at_ms: battery.map(|_| now),
+            note,
+        };
+        if let Some(index) = devices.iter().position(|d| {
+            d.protocol == vov_core::protocols::flydigi_v2::ID && d.vidpid == info.vidpid()
+        }) {
+            if battery.is_some() {
+                devices[index] = candidate;
+            }
         } else {
             devices.push(candidate);
         }
@@ -9738,6 +9831,38 @@ mod xinput_tests {
         assert!(xinput_candidates(&pads, &[precise.clone()]).is_empty());
         precise.battery = None;
         assert_eq!(xinput_candidates(&pads, &[precise]).len(), 1);
+    }
+
+    #[test]
+    fn flydigi_vader5pro_hid_reading_wins_over_its_xinput_wired_slot() {
+        // The 2.4G dongle exposes 37D7:2401 as an XInput pad that Windows calls
+        // wired. The Flydigi V2 HID GET_INFO row carries the real level and must
+        // be the only row; without a level the XInput fallback stays visible.
+        let pads = vec![pad(0, 0x37D7, 0x2401, BATTERY_TYPE_WIRED, 0)];
+        let mut hid = candidate(
+            "飞智 黑武士 5 Pro",
+            "Flydigi Vader 5 Pro",
+            "gamepad",
+            "rf",
+            true,
+        );
+        hid.vidpid = "37D7:2401".to_string();
+        hid.protocol = "flydigi-v2".to_string();
+        hid.battery = Some(80);
+        hid.charge_flag = Some(false);
+        assert!(xinput_candidates(&pads, &[hid.clone()]).is_empty());
+        // Even when the HID query failed, the named Flydigi row already
+        // represents this pad; do not add a second generic XInput card.
+        let mut without_level = hid;
+        without_level.battery = None;
+        without_level.charge_flag = None;
+        assert!(xinput_candidates(&pads, &[without_level]).is_empty());
+        // With no HID row at all the XInput fallback stays visible and named.
+        let fallback = xinput_candidates(&pads, &[]);
+        assert_eq!(fallback.len(), 1);
+        assert_eq!(fallback[0].name_zh, "飞智 手柄");
+        assert_eq!(fallback[0].name_en, "FlyDigi Controller");
+        assert_eq!(fallback[0].vidpid, "37D7:2401");
     }
 
     #[test]

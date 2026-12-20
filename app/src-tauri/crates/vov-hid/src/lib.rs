@@ -36,6 +36,7 @@ pub mod eightbitdo_io;
 pub mod evision_io;
 pub mod evo_io;
 pub mod flydigi_v1_io;
+pub mod flydigi_v2_io;
 pub mod gamesir_io;
 pub mod hecate_audio_io;
 pub mod hyperx_io;

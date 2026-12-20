@@ -638,6 +638,7 @@ fn provider_label(protocol: &str) -> String {
         "hecate-headset" => "HECATE · 0xFF02:0002 report D0/E0".to_string(),
         "xiberia-k02bs" => "XIBERIA K02BS · 2.4G 无电量通道（蓝牙走系统电池）".to_string(),
         "flydigi-v1" => "Flydigi V1 · 05 EC telemetry".to_string(),
+        "flydigi-v2" => "Flydigi V2 · GET_INFO 5A A5 (10% 档位)".to_string(),
         "sinowealth" => "Sinowealth · 65-byte feature".to_string(),
         "evo-keyboard" => "TickType EVO · 33-byte receiver query".to_string(),
         "hyperx" => "HyperX · simple status query".to_string(),
