@@ -1,5 +1,11 @@
 # 更新记录
 
+## 0.12.9 — 2026-12-24
+
+- 新增 HyperX Cloud III Wireless（飓风3无线）识别：支持新的 03F0:0FCC 接收器，并正确显示「HyperX Cloud III Wireless」型号名。
+- HyperX Cloud III Wireless 与 Cloud II Core Wireless 新增充电状态读取，已插线充电、充满和未充电会分别显示。
+- 补充 HyperX Cloud II Core Wireless 的 03F0:069F 接收器识别。
+
 ## 0.12.8 — 2026-12-20
 
 - 新增飞智黑武士 5 Pro（Vader 5 Pro）2.4G 电量与充电状态读取。

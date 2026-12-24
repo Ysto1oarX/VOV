@@ -4875,8 +4875,8 @@ pub fn scan() -> Scan {
         break;
     }
 
-    // 3.63 HyperX simple subset (Cloud II / Cloud III / Cloud II Core /
-    //      Cloud Alpha 2 headsets, Pulsefire Haste 2 mice): nine exact rows, one
+    // 3.63 HyperX simple subset (Cloud II / Cloud III Wireless / Cloud II Core Wireless /
+    //      Cloud Alpha 2 headsets, Pulsefire Haste 2 mice): eleven exact rows, one
     //      fixed read-only output query per variant. A row that answers neither
     //      protocol nor battery is still listed (battery None) so the model/type
     //      is recognised.

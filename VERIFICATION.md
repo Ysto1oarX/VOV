@@ -161,3 +161,12 @@
 - 打包：`dist/VOV-0.12.8-win64/` 9 文件扁平包（含 CRLF `SHA256SUMS.txt`），zip 6,286,307 B，`vov.exe` SHA-256 `3b3d800eebe2f8ed19cb19caf820c930a63f82a5d6fbecb940331211b9d11f55`；`tools/build-installer.ps1` 生成 `dist/VOV0.12.8.exe` 4,822,489 B（FileVersion/ProductVersion 0.12.8，SHA-256 `2842f04ee7476e90780dd92a32f41ca2e8b111426046417fae7b97af15ebe9db`）。
 - 安装：`E:\Void Of Voltage\vov.exe` 覆盖为 0.12.8 并启动（pid 35148，文件版本 0.12.8，SHA-256 与 zip 内一致），开机自启项仍指向安装目录；旧版备份 `D:\vov-research\vov-0.12.7-pre-0128.exe`。
 - 未验证：安装前探测 `37D7:2401` 时系统未枚举到该手柄/接收器的 HID 集合（`vov-hidprobe list` 仅见 37D7:1002 且无 XInput 手柄），因此 flydigi-v2 协议只有官方口径与实测样本核对 + 合成帧单测，未取得本机真机读数；旧 4.0 系列固件的 20% 档位口径亦未实测。
+
+## 2026-12-24 · 0.12.9 HyperX Cloud III Wireless 适配验证
+
+- 版本：`0.12.9`（Cargo.toml version + release-version、vov-core/Cargo.toml、Cargo.lock、tauri.conf.json、RUN.txt 同步）；`node tools/version-guard.mjs` 5/5。
+- 改动：HyperX Cloud III Wireless 补齐 `03F0:0FCC` 接收器，既有 `03F0:05B7` / `03F0:0C9D` 与 `03F0:0FCC` 统一显示为「HyperX Cloud III Wireless」；Cloud II Core Wireless 补齐 `03F0:069F` 并改为准确型号名；GEN2 无线系列在电量查询后追加只读充电查询 `66 8A`，解析 `66 8A/0C` 回包 byte 2（0 未接电源、1 充电中、2 已充满），充电查询无应答时保留电量并把充电状态留空。IO 改为先尝试中断写、失败再走 Feature 回退，电量得到的路径优先用于充电查询。
+- `cargo test --workspace`：1125 passed / 0 failed（vov 151、vov-band 36、vov-core 715、验收 39、vov-hid 171、集成矩阵 3+3+7 等）；`node tools/linkage-check.mjs` 26/26；`cargo build --release -p vov` 成功（1m15s）。
+- 打包：`dist/VOV-0.12.9-win64/` 9 文件扁平包（含 CRLF `SHA256SUMS.txt`），zip 6,319,808 B，`vov.exe` SHA-256 `a1a4e618ea09938b54e5f94686705353990cb8fa214f63a8457d9728aee6b453`；`tools/build-installer.ps1` 生成 `dist/VOV0.12.9.exe` 4,820,302 B（FileVersion 0.12.9，SHA-256 `46f0b881361c2276e7e845d26dc04a14ee6d6f477d559df2d1914f565061b660`）。
+- 安装：`E:\Void Of Voltage\vov.exe` 覆盖为 0.12.9 并启动（pid 6916，文件版本 0.12.9，SHA-256 与 zip 内一致），启动后完成一次扫描并写回 6 台现有设备，开机自启项仍指向安装目录；旧版备份 `D:\vov-research\vov-0.12.8-pre-0129.exe`。
+- 未验证：适配期间本机 `Get-PnpDevice` 与 USB/HID 注册表均未枚举到 HyperX（无 `VID_03F0` / `VID_0951`，只有西伯利亚 T7 GT 耳机），因此本机未取得 Cloud III Wireless 的真实电量与充电读数，`03F0:0FCC` 与充电帧只有公开协议资料、同型号参考行为与合成帧单测支持；实际设备所用 PID 仍需接上接收器后由 VOV 设备列表确认。
